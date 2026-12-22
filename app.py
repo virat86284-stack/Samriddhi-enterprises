@@ -13,6 +13,7 @@ PRODUCTS = [
 
 HTML = """
 <!doctype html><html lang="en"><head>
+<meta name="google-site-verification" content="is3pG6yRMpg6earNRQIgma-nm3wiiut7ZFlGVCoxyr4" />
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SAMRIDDHI ENTERPRISES | Wholesale Supplier</title>
 <style>
