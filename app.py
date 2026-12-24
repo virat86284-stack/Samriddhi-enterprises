@@ -1,482 +1,417 @@
 import os
 import hmac
 import logging
-import re
 from functools import wraps
+from urllib.parse import urlparse
 
 from flask import (
-    Flask, render_template_string, request,
-    redirect, url_for, session
+    Flask, request, redirect, url_for, session,
+    render_template_string, flash
 )
 from supabase import create_client
 
 
-# ==================================================
+# =====================================================
 # 1. APP SETTINGS
-# ==================================================
+# =====================================================
 
 app = Flask(__name__)
 
-app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret")
+app.secret_key = os.environ.get("SECRET_KEY")
+
+if not app.secret_key:
+    raise RuntimeError("SECRET_KEY is missing from Render environment variables.")
 
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=True,
-    SESSION_COOKIE_SAMESITE="Lax"
+    MAX_CONTENT_LENGTH=2 * 1024 * 1024
 )
 
 logging.basicConfig(level=logging.INFO)
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
-# Correct an accidentally added REST API suffix.
+# Correct accidental REST endpoint suffix if present.
 if SUPABASE_URL.endswith("/rest/v1"):
     SUPABASE_URL = SUPABASE_URL[:-8]
 
 supabase = None
 
 
-# ==================================================
-# 2. ORIGINAL SIX PRODUCTS
-# ==================================================
-
-ORIGINAL_PRODUCTS = [
-    {
-        "name": "MAS Glass Cleaner",
-        "category": "Cleaning Products",
-        "emoji": "🧴",
-        "image_url": ""
-    },
-    {
-        "name": "MAS Detergent",
-        "category": "Laundry Care",
-        "emoji": "🫧",
-        "image_url": ""
-    },
-    {
-        "name": "MAS Hand Wash",
-        "category": "Personal Care",
-        "emoji": "🧼",
-        "image_url": ""
-    },
-    {
-        "name": "MAS Ayush Immunity Syrup",
-        "category": "Ayurvedic Care",
-        "emoji": "🌿",
-        "image_url": ""
-    },
-    {
-        "name": "MAS Herbal Chyawanprash",
-        "category": "Ayurvedic Care",
-        "emoji": "🍃",
-        "image_url": ""
-    },
-    {
-        "name": "MAS Herbal Pain Relief Oil",
-        "category": "Herbal Care",
-        "emoji": "🌱",
-        "image_url": ""
-    }
-]
-
-
-# ==================================================
-# 3. SUPABASE DATABASE
-# ==================================================
+# =====================================================
+# 2. DATABASE CONNECTION
+# =====================================================
 
 def get_db():
     global supabase
 
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError(
-            "SUPABASE_URL or SUPABASE_KEY is missing in Render."
+            "SUPABASE_URL or SUPABASE_KEY is missing."
         )
 
     if supabase is None:
-        supabase = create_client(
-            SUPABASE_URL,
-            SUPABASE_KEY
-        )
+        parsed = urlparse(SUPABASE_URL)
+
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise RuntimeError("SUPABASE_URL is invalid.")
+
+        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
     return supabase
 
 
+def database_error_message(error):
+    app.logger.exception("DATABASE OPERATION FAILED")
+    # Do not expose credentials or connection details to visitors.
+    return "Database operation failed. Check Render Runtime Logs."
+
+
+# =====================================================
+# 3. ORIGINAL WEBSITE PRODUCTS
+# =====================================================
+
+DEFAULT_PRODUCTS = [
+    {
+        "id": None,
+        "name": "MAS Glass Cleaner",
+        "category": "Cleaning Products",
+        "description": "Quality glass cleaning product.",
+        "price": "",
+        "image_url": "",
+        "icon": "🧴"
+    },
+    {
+        "id": None,
+        "name": "MAS Detergent",
+        "category": "Laundry Care",
+        "description": "Quality detergent for everyday laundry.",
+        "price": "",
+        "image_url": "",
+        "icon": "🫧"
+    },
+    {
+        "id": None,
+        "name": "MAS Hand Wash",
+        "category": "Personal Care",
+        "description": "Hand wash for everyday personal care.",
+        "price": "",
+        "image_url": "",
+        "icon": "🧼"
+    },
+    {
+        "id": None,
+        "name": "MAS Ayush Immunity Syrup",
+        "category": "Ayurvedic Care",
+        "description": "Ayurvedic care product.",
+        "price": "",
+        "image_url": "",
+        "icon": "🌿"
+    },
+    {
+        "id": None,
+        "name": "MAS Herbal Chyawanprash",
+        "category": "Ayurvedic Care",
+        "description": "Herbal wellness product.",
+        "price": "",
+        "image_url": "",
+        "icon": "🍃"
+    },
+    {
+        "id": None,
+        "name": "MAS Herbal Pain Relief Oil",
+        "category": "Herbal Care",
+        "description": "Herbal care product.",
+        "price": "",
+        "image_url": "",
+        "icon": "🌱"
+    }
+]
+
+
 def get_database_products():
-    result = (
+    response = (
         get_db()
         .table("products")
-        .select("*")
-        .order("id")
+        .select("id,created_at,name,price,description,category,image_url")
+        .order("created_at", desc=True)
         .execute()
     )
-
-    return result.data or []
+    return response.data or []
 
 
 def get_website_products():
     database_products = get_database_products()
 
-    database_by_name = {
-        (p.get("name") or "").strip().lower(): p
-        for p in database_products
-    }
+    products = [dict(item) for item in DEFAULT_PRODUCTS]
 
-    website_products = []
-    original_names = set()
+    for item in database_products:
+        products.insert(0, {
+            "id": item.get("id"),
+            "name": item.get("name") or "",
+            "category": item.get("category") or "",
+            "description": item.get("description") or "",
+            "price": item.get("price") or "",
+            "image_url": item.get("image_url") or "",
+            "icon": "📦"
+        })
 
-    for original in ORIGINAL_PRODUCTS:
-        name = original["name"]
-        key = name.lower()
-        original_names.add(key)
+    return products
 
-        saved = database_by_name.get(key)
 
-        if saved:
-            product = dict(original)
-            product.update(saved)
-            product["emoji"] = original["emoji"]
-        else:
-            product = dict(original)
-
-        website_products.append(product)
-
-    for product in database_products:
-        name = (product.get("name") or "").strip()
-
-        if name.lower() not in original_names:
-            product = dict(product)
-            product["emoji"] = "📦"
-            website_products.append(product)
-
-    return website_products
-
+# =====================================================
+# 4. CUSTOMER ENQUIRIES
+# =====================================================
 
 def get_database_inquiries():
-    result = (
+    response = (
         get_db()
         .table("inquiries")
-        .select("*")
+        .select(
+            "id,created_at,name,shop,phone,product,quantity,message,inquiry_status"
+        )
         .order("created_at", desc=True)
         .execute()
     )
 
-    inquiries = result.data or []
-
-    for inquiry in inquiries:
-        phone = re.sub(
-            r"\D",
-            "",
-            str(inquiry.get("phone") or "")
-        )
-
-        if len(phone) == 10:
-            whatsapp_phone = "91" + phone
-        elif len(phone) == 12 and phone.startswith("91"):
-            whatsapp_phone = phone
-        else:
-            whatsapp_phone = ""
-
-        inquiry["whatsapp_phone"] = whatsapp_phone
-
-    return inquiries
+    return response.data or []
 
 
-# ==================================================
-# 4. ADMIN LOGIN PROTECTION
-# ==================================================
-
-def admin_required(function):
-
-    @wraps(function)
-    def wrapper(*args, **kwargs):
-
-        if not session.get("admin"):
-            return redirect(url_for("admin_login"))
-
-        return function(*args, **kwargs)
-
-    return wrapper
-
-
-# ==================================================
-# 5. ORIGINAL WEBSITE DESIGN
-# ==================================================
+# =====================================================
+# 5. WEBSITE DESIGN
+# =====================================================
 
 HTML = """
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="google-site-verification"
-content="is3pG6yRMpg6earNRQIgma-nm3wiiut7ZFlGVCoxyr4" />
-
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-
+content="is3pG6yRMpg6earNRQIgma-nm3wiiut7ZFlGVCoxyr4">
 <title>SAMRIDDHI ENTERPRISES | Wholesale Supplier</title>
 
 <style>
-*{box-sizing:border-box}
-
-body{
+* {box-sizing:border-box; scroll-behavior:smooth;}
+body {
     margin:0;
     font-family:Arial,sans-serif;
-    background:#f3f7fc;
-    color:#102f61
+    color:#222;
+    background:#f7f9fc;
 }
-
-.top{
-    background:#07377f;
+.topbar {
+    background:#102c55;
     color:white;
+    padding:10px;
     text-align:center;
-    padding:9px;
-    font-size:13px
+    font-size:13px;
 }
-
-header{
+header {
     background:white;
+    padding:18px 6%;
     display:flex;
     align-items:center;
     justify-content:space-between;
-    gap:15px;
-    padding:16px 5%;
-    box-shadow:0 2px 10px #0001;
-    flex-wrap:wrap
+    flex-wrap:wrap;
+    box-shadow:0 2px 8px #00000012;
 }
-
-.brand{
-    font-size:clamp(22px,4vw,34px);
-    font-weight:900;
-    line-height:1.05;
-    color:#07377f
-}
-
-.brand span{
-    color:#ed7b18;
-    display:block
-}
-
-.tag{
-    font-size:12px;
-    font-style:italic;
-    text-align:right
-}
-
-nav a{
-    color:#07377f;
-    text-decoration:none;
+.logo {
+    font-size:25px;
     font-weight:bold;
-    margin:0 8px;
-    font-size:14px
+    color:#1454a0;
 }
-
-.whatsapp{
-    display:inline-block;
-    background:#19a83b;
+.logo span {color:#f28b20;}
+.tagline {font-size:12px;color:#666;margin-top:4px;}
+nav {display:flex;gap:20px;flex-wrap:wrap;}
+nav a {
+    text-decoration:none;
+    color:#17375e;
+    font-weight:bold;
+}
+.hero {
+    background:linear-gradient(90deg,#102c55dd,#1454a099),
+    url('/static/mas_products.jpg') center/cover;
+    min-height:340px;
+    display:flex;
+    align-items:center;
+    padding:50px 8%;
     color:white;
-    padding:12px 16px;
-    border-radius:24px;
-    text-decoration:none;
-    font-weight:bold;
-    margin:5px
 }
-
-.hero img{
-    width:100%;
-    height:auto;
-    display:block
+.hero h1 {font-size:clamp(30px,5vw,48px);margin:0 0 15px;}
+.hero p {font-size:17px;line-height:1.6;max-width:550px;}
+.section {padding:55px 7%;}
+.section h2 {
+    text-align:center;
+    color:#153d70;
+    margin-bottom:30px;
 }
-
-section{
-    padding:34px 5%;
-    text-align:center
-}
-
-h2{color:#07377f}
-
-.features,.products{
+.features {
     display:grid;
-    grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-    gap:14px
+    grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+    gap:16px;
 }
-
-.feature,.product{
+.feature {
     background:white;
-    padding:18px;
+    padding:24px;
     border-radius:12px;
-    box-shadow:0 2px 10px #0001
+    text-align:center;
+    box-shadow:0 3px 14px #0000000c;
+    font-weight:bold;
 }
-
-.product .emoji{font-size:38px}
-
-.product img{
+.products {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+    gap:20px;
+}
+.product {
+    background:white;
+    padding:22px;
+    border-radius:12px;
+    text-align:center;
+    box-shadow:0 3px 14px #0000000c;
+}
+.product img {
     width:100%;
-    height:110px;
-    object-fit:contain
+    height:150px;
+    object-fit:contain;
 }
-
-.product h3{margin:10px 0 6px}
-
-.product p{
-    font-size:13px;
-    color:#53657e
-}
-
-.btn{
+.product .icon {font-size:45px;}
+.product h3 {color:#17477f;}
+.category {color:#777;font-size:13px;}
+.price {font-weight:bold;color:#e27a15;}
+.btn {
     display:inline-block;
-    background:#07377f;
+    background:#f28b20;
     color:white;
-    padding:11px 16px;
-    border-radius:7px;
+    padding:12px 20px;
+    border-radius:6px;
     text-decoration:none;
-    font-weight:bold
+    font-weight:bold;
+    border:0;
+    cursor:pointer;
 }
-
-.about{background:#e8f1ff}
-
-footer{
-    background:#07377f;
+.about {
+    background:white;
+    border-radius:12px;
+    padding:28px;
+    line-height:1.8;
+}
+.contact {
+    background:#102c55;
     color:white;
     text-align:center;
-    padding:25px
+    padding:40px 15px;
 }
-
-@media(max-width:600px){
-    header{justify-content:center;text-align:center}
-    nav{width:100%;text-align:center}
-    nav a{display:inline-block;margin:7px 5px}
+.contact a {color:white;}
+footer {
+    background:#081d39;
+    color:white;
+    text-align:center;
+    padding:22px;
+    font-size:13px;
+}
+@media(max-width:600px) {
+    header {justify-content:center;gap:15px;}
+    nav {justify-content:center;}
+    .hero {min-height:300px;}
 }
 </style>
-
 </head>
 
 <body>
 
-<div class="top">
+<div class="topbar">
 Wholesale Supplier • Laxmanpur Block, Pratapgarh, Uttar Pradesh
 </div>
 
 <header>
-
 <div>
-    <div class="brand">
-        SAMRIDDHI
-        <span>ENTERPRISES</span>
-    </div>
-    <div class="tag">Grow Together...</div>
+<div class="logo">SAMRIDDHI <span>ENTERPRISES</span></div>
+<div class="tagline">Grow Together...</div>
 </div>
-
 <nav>
-    <a href="#home">Home</a>
-    <a href="#products">Products</a>
-    <a href="#about">About</a>
-    <a href="#contact">Contact</a>
+<a href="/">Home</a>
+<a href="#products">Products</a>
+<a href="#about">About</a>
+<a href="#contact">Contact</a>
+<a href="/enquiry">Enquiry</a>
 </nav>
-
-<a class="whatsapp" href="#contact">WhatsApp Enquiry</a>
-
 </header>
 
-<div class="hero" id="home">
-<img src="/static/mas_products.jpg"
-alt="MAS products">
-</div>
-
-<section>
-<div class="features">
-    <div class="feature">✓ Genuine Products</div>
-    <div class="feature">★ Wholesale Pricing</div>
-    <div class="feature">➜ Reliable Service</div>
-    <div class="feature">🤝 Business Partnership</div>
+<section class="hero">
+<div>
+<h1>Welcome to Samriddhi Enterprises</h1>
+<p>Your trusted wholesale supplier for quality cleaning,
+home care, personal care and herbal products.</p>
+<a href="#products" class="btn">Explore Products</a>
 </div>
 </section>
 
-<section id="products">
+<section class="section">
+<div class="features">
+<div class="feature">✓<br>Genuine Products</div>
+<div class="feature">₹<br>Wholesale Pricing</div>
+<div class="feature">★<br>Reliable Service</div>
+<div class="feature">🤝<br>Business Partnership</div>
+</div>
+</section>
 
-<h2>Our MAS Products</h2>
-<p>Product range shown from our collection</p>
-
+<section class="section" id="products">
+<h2>Our Products</h2>
 <div class="products">
-
 {% for p in products %}
 <div class="product">
-
-    {% if p.image_url %}
-        <img src="{{ p.image_url }}" alt="{{ p.name }}">
-    {% else %}
-        <div class="emoji">{{ p.emoji }}</div>
-    {% endif %}
-
-    <h3>{{ p.name }}</h3>
-    <p>{{ p.category or "" }}</p>
-
-    <a class="btn"
-       href="{{ url_for('enquiry', product=p.name) }}">
-       Enquire Now
-    </a>
-
+{% if p.image_url %}
+<img src="{{ p.image_url }}" alt="{{ p.name }}"
+onerror="this.style.display='none'">
+{% else %}
+<div class="icon">{{ p.icon }}</div>
+{% endif %}
+<h3>{{ p.name }}</h3>
+<div class="category">{{ p.category }}</div>
+<p>{{ p.description }}</p>
+{% if p.price %}
+<div class="price">₹{{ p.price }}</div>
+{% endif %}
+<a class="btn"
+href="/enquiry?product={{ p.name|urlencode }}">
+Enquire Now
+</a>
 </div>
 {% endfor %}
-
 </div>
 </section>
 
-<section class="about" id="about">
-
-<h2>About Samriddhi Enterprises</h2>
-
-<p>
-Wholesale supplier associated with MAS Marketing Multi Services,
-offering cleaning, home care, personal care and herbal products.
-</p>
-
-<p>
-<b>Address:</b>
-Laxmanpur Block, Pratapgarh, Uttar Pradesh, India
-</p>
-
+<section class="section" id="about">
+<h2>About Us</h2>
+<div class="about">
+Samriddhi Enterprises is a wholesale supplier associated with
+MAS Marketing Multi Services. We offer cleaning, home care,
+personal care and herbal products. Our aim is to provide
+quality products and reliable service while helping businesses
+grow together.
+<br><br>
+<strong>Address:</strong> Laxmanpur Block, Pratapgarh,
+Uttar Pradesh, India.
+</div>
 </section>
 
-<section id="contact">
-
-<h2>Wholesale Enquiry</h2>
-
-<p>
-Contact either number for product availability and bulk orders.
-</p>
-
-<a class="whatsapp"
-href="https://wa.me/918127749197?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
-WhatsApp 8127749197
-</a>
-
-<a class="whatsapp"
-href="https://wa.me/919198866377?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
-WhatsApp 9198866377
-</a>
-
-<p>
-<a class="btn" href="/enquiry">Fill Enquiry Form</a>
-</p>
-
+<section class="contact" id="contact">
+<h2>Contact Us</h2>
+<p>For wholesale enquiries and business partnerships</p>
+<p><a href="https://wa.me/918127749197?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">WhatsApp: 8127749197</a></p>
+<p><a href="https://wa.me/919198866377?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">WhatsApp: 9198866377</a></p>
+<a href="/enquiry" class="btn">Send Enquiry</a>
 </section>
 
 <footer>
-
-<b>SAMRIDDHI ENTERPRISES</b>
-
-<p>Powered by MAS Marketing Multi Services</p>
-
-<small>© 2026 Samriddhi Enterprises</small>
-
-<br><br>
-
-<a href="/admin/login" style="color:white;font-size:12px;">
-Admin Login
-</a>
-
+<strong>SAMRIDDHI ENTERPRISES</strong><br>
+Powered by MAS Marketing Multi Services<br>
+© 2026 Samriddhi Enterprises
 </footer>
 
 </body>
@@ -484,344 +419,214 @@ Admin Login
 """
 
 
-# ==================================================
+# =====================================================
 # 6. ENQUIRY FORM
-# ==================================================
+# =====================================================
 
 FORM = """
-<!doctype html>
+<!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Wholesale Enquiry</title>
-
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wholesale Enquiry | Samriddhi Enterprises</title>
 <style>
-body{
-    font-family:Arial;
-    background:#eef4fc;
-    padding:20px;
-    color:#123
-}
-
-form{
-    max-width:480px;
-    margin:25px auto;
-    background:white;
-    padding:22px;
-    border-radius:12px
-}
-
-input,textarea{
-    width:100%;
-    padding:12px;
-    margin:8px 0 14px;
-    border:1px solid #ccd4df;
-    border-radius:6px
-}
-
-button{
-    width:100%;
-    padding:13px;
-    background:#07377f;
-    color:white;
-    border:0;
-    border-radius:6px;
-    font-weight:bold
-}
+body{font-family:Arial;background:#f2f5fa;padding:20px;}
+.box{max-width:520px;margin:30px auto;background:white;
+padding:25px;border-radius:12px;box-shadow:0 3px 15px #0001;}
+h2{color:#17477f;text-align:center;}
+input,textarea,select{width:100%;padding:12px;margin:9px 0;
+border:1px solid #ccc;border-radius:6px;font-size:15px;}
+button{background:#f28b20;color:white;border:0;padding:13px;
+width:100%;border-radius:6px;font-weight:bold;font-size:16px;}
+a{color:#17477f;}
 </style>
 </head>
-
 <body>
-
-<form method="post" action="/send">
-
+<div class="box">
 <h2>Wholesale Enquiry</h2>
-
-<input name="name" placeholder="Your name" required maxlength="150">
-
-<input name="shop" placeholder="Shop / business name">
-
-<input name="phone" type="tel"
-placeholder="Mobile number" required maxlength="30">
-
-<input name="product" value="{{ product }}"
-placeholder="Product interested in">
-
-<input name="quantity" placeholder="Required quantity">
-
-<textarea name="message" rows="4"
-placeholder="Message"></textarea>
-
+{% with messages = get_flashed_messages() %}
+{% for message in messages %}
+<p>{{ message }}</p>
+{% endfor %}
+{% endwith %}
+<form method="POST" action="/send">
+<input name="name" placeholder="Your Name" required maxlength="150">
+<input name="shop" placeholder="Shop / Business Name" maxlength="150">
+<input name="phone" placeholder="Phone Number" required maxlength="30">
+<input name="product" placeholder="Product Name"
+value="{{ product }}" maxlength="200">
+<input name="quantity" placeholder="Required Quantity" maxlength="100">
+<textarea name="message" placeholder="Your Message" rows="4"
+maxlength="2000"></textarea>
 <button type="submit">Submit Enquiry</button>
-
-<p><a href="/">Back to website</a></p>
-
 </form>
+<p><a href="/">← Back to Home</a></p>
+</div>
 </body>
 </html>
 """
 
 
-# ==================================================
-# 7. ADMIN LOGIN PAGE
-# ==================================================
+# =====================================================
+# 7. ADMIN LOGIN
+# =====================================================
 
 LOGIN_HTML = """
-<!doctype html>
+<!DOCTYPE html>
 <html>
 <head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin Login</title>
-</head>
-
-<body style="font-family:Arial;background:#eef4fc;padding:25px">
-
-<div style="max-width:380px;margin:50px auto;background:white;padding:25px;border-radius:12px">
-
-<h2>Samriddhi Admin Login</h2>
-
-{% if error %}
-<p style="color:red">{{ error }}</p>
-{% endif %}
-
-<form method="POST">
-
-<input type="password"
-name="password"
-placeholder="Admin Password"
-required
-style="width:95%;padding:12px;margin:12px 0">
-
-<button type="submit"
-style="width:100%;padding:12px;background:#07377f;color:white;border:0">
-Login
-</button>
-
-</form>
-
-<p><a href="/">Back to Website</a></p>
-
-</div>
-</body>
-</html>
-"""
-
-
-# ==================================================
-# 8. ADMIN DASHBOARD
-# ==================================================
-
-ADMIN_HTML = """
-<!doctype html>
-<html>
-<head>
-
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Samriddhi Admin Dashboard</title>
-
 <style>
-body{
-    font-family:Arial;
-    background:#f3f7fc;
-    padding:15px;
-    color:#123
-}
-
-.container{
-    max-width:850px;
-    margin:auto
-}
-
-.panel{
-    background:white;
-    padding:18px;
-    margin-bottom:18px;
-    border-radius:12px;
-    box-shadow:0 2px 8px #0001;
-    overflow-wrap:anywhere
-}
-
-input,textarea,select{
-    width:100%;
-    box-sizing:border-box;
-    padding:11px;
-    margin:7px 0;
-    border:1px solid #ccd4df;
-    border-radius:6px
-}
-
-button{
-    padding:11px 16px;
-    background:#07377f;
-    color:white;
-    border:0;
-    border-radius:6px;
-    margin-top:8px;
-    cursor:pointer
-}
-
-.delete{background:#c62828}
-
-.contact{
-    display:inline-block;
-    background:#19a83b;
-    color:white;
-    padding:11px 16px;
-    border-radius:6px;
-    text-decoration:none;
-    margin-top:8px
-}
+body{font-family:Arial;background:#edf2f8;padding:20px;}
+.box{max-width:380px;margin:80px auto;background:white;
+padding:28px;border-radius:12px;}
+input,button{width:100%;padding:13px;margin:10px 0;}
+button{background:#17477f;color:white;border:0;border-radius:6px;}
 </style>
 </head>
-
 <body>
+<div class="box">
+<h2>Admin Login</h2>
+{% with messages = get_flashed_messages() %}
+{% for message in messages %}<p>{{ message }}</p>{% endfor %}
+{% endwith %}
+<form method="POST">
+<input type="password" name="password"
+placeholder="Admin Password" required>
+<button type="submit">Login</button>
+</form>
+<a href="/">Back to Website</a>
+</div>
+</body>
+</html>
+"""
 
-<div class="container">
 
-<h1>Samriddhi Admin Dashboard</h1>
+# =====================================================
+# 8. ADMIN DASHBOARD
+# =====================================================
 
-<p>
-<a href="/" target="_blank">View Website</a>
-|
-<a href="/admin/logout">Logout</a>
-</p>
+ADMIN_HTML = """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Samriddhi Admin Dashboard</title>
+<style>
+body{font-family:Arial;background:#f1f4f8;margin:0;padding:20px;}
+.wrap{max-width:1100px;margin:auto;}
+.card{background:white;padding:20px;border-radius:10px;
+margin-bottom:22px;box-shadow:0 2px 10px #0001;overflow-wrap:anywhere;}
+input,textarea,select{width:100%;padding:11px;margin:7px 0;
+border:1px solid #ccc;border-radius:5px;box-sizing:border-box;}
+button,.btn{padding:10px 15px;background:#17477f;color:white;
+border:0;border-radius:5px;text-decoration:none;cursor:pointer;}
+.delete{background:#c62828;}
+table{width:100%;border-collapse:collapse;min-width:650px;}
+td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left;}
+.tablewrap{overflow-x:auto;}
+a{color:#17477f;}
+</style>
+</head>
+<body>
+<div class="wrap">
 
-<div class="panel">
+<h1>Samriddhi Enterprises Admin</h1>
+<p><a href="/">View Website</a> |
+<a href="/admin/logout">Logout</a></p>
 
+{% with messages = get_flashed_messages() %}
+{% for message in messages %}
+<p>{{ message }}</p>
+{% endfor %}
+{% endwith %}
+
+<div class="card">
 <h2>Add New Product</h2>
-
-<form action="/admin/add" method="POST">
-
-<input name="name" placeholder="Product name" required>
-
-<input name="price" type="number"
-min="0" step="0.01" placeholder="Price">
-
-<input name="category" placeholder="Category">
-
-<textarea name="description"
-placeholder="Product description"></textarea>
-
-<input name="image_url" type="url"
-placeholder="Direct product image URL">
-
+<form method="POST" action="/admin/add">
+<input name="name" placeholder="Product Name" required maxlength="200">
+<input name="category" placeholder="Category" maxlength="150">
+<input name="price" placeholder="Price" maxlength="50">
+<input name="image_url" type="url" placeholder="Image URL" maxlength="2000">
+<textarea name="description" placeholder="Description"></textarea>
 <button type="submit">Add Product</button>
-
 </form>
 </div>
 
-<h2>Products in Database</h2>
-
+<div class="card">
+<h2>Products</h2>
+<div class="tablewrap">
+<table>
+<tr><th>Name</th><th>Price</th><th>Category</th><th>Actions</th></tr>
 {% for p in products %}
-
-<div class="panel">
-
-<h3>{{ p.name }}</h3>
-
-<form action="/admin/edit/{{ p.id }}" method="POST">
-
-<input name="name" value="{{ p.name }}" required>
-
-<input name="price" type="number"
-min="0" step="0.01" value="{{ p.price or 0 }}">
-
-<input name="category" value="{{ p.category or '' }}">
-
-<textarea name="description"
-placeholder="Product description">{{ p.description or '' }}</textarea>
-
-<input name="image_url" type="url"
-value="{{ p.image_url or '' }}"
-placeholder="Direct product image URL">
-
-<button type="submit">Save Changes</button>
-
+<tr>
+<td>{{ p.name }}</td>
+<td>{{ p.price }}</td>
+<td>{{ p.category }}</td>
+<td>
+{% if p.id is not none %}
+<a href="/admin/edit/{{ p.id }}">Edit</a>
+<form method="POST" action="/admin/delete/{{ p.id }}"
+style="display:inline">
+<button class="delete" type="submit"
+onclick="return confirm('Delete this product?')">Delete</button>
 </form>
-
-<form action="/admin/delete/{{ p.id }}" method="POST"
-onsubmit="return confirm('Delete this product?')">
-
-<button class="delete" type="submit">Delete Product</button>
-
-</form>
-
-</div>
-
 {% else %}
-
-<div class="panel">
-<p>No additional products in the database yet.</p>
-</div>
-
-{% endfor %}
-
-<h2>Customer Inquiries</h2>
-
-{% for q in inquiries %}
-
-<div class="panel">
-
-<h3>{{ q.name }}</h3>
-
-<p><b>Received:</b> {{ q.created_at }}</p>
-<p><b>Shop:</b> {{ q.shop or 'Not provided' }}</p>
-<p><b>Phone:</b> {{ q.phone }}</p>
-<p><b>Product:</b> {{ q.product or 'Not specified' }}</p>
-<p><b>Quantity:</b> {{ q.quantity or 'Not specified' }}</p>
-<p><b>Message:</b> {{ q.message or 'No message' }}</p>
-<p><b>Status:</b> {{ q.inquiry_status or 'New' }}</p>
-
-{% if q.whatsapp_phone %}
-<a class="contact"
-href="https://wa.me/{{ q.whatsapp_phone }}"
-target="_blank"
-rel="noopener">
-Contact on WhatsApp
-</a>
+Default product
 {% endif %}
-
-<form action="/admin/inquiry-status/{{ q.id }}" method="POST">
-
-<label>Update inquiry status</label>
-
-<select name="status">
-<option value="New"
-{% if q.inquiry_status == 'New' %}selected{% endif %}>
-New
-</option>
-
-<option value="Contacted"
-{% if q.inquiry_status == 'Contacted' %}selected{% endif %}>
-Contacted
-</option>
-
-<option value="Completed"
-{% if q.inquiry_status == 'Completed' %}selected{% endif %}>
-Completed
-</option>
-</select>
-
-<button type="submit">Update Status</button>
-
-</form>
-
-<form action="/admin/inquiry-delete/{{ q.id }}"
-method="POST"
-onsubmit="return confirm('Delete this inquiry?')">
-
-<button class="delete" type="submit">Delete Inquiry</button>
-
-</form>
-
-</div>
-
-{% else %}
-
-<div class="panel">
-<p>No customer inquiries yet.</p>
-</div>
-
+</td>
+</tr>
 {% endfor %}
+</table>
+</div>
+</div>
+
+<div class="card">
+<h2>Customer Enquiries</h2>
+<div class="tablewrap">
+<table>
+<tr>
+<th>Date</th><th>Name</th><th>Shop</th><th>Phone</th>
+<th>Product</th><th>Quantity</th><th>Message</th><th>Status</th>
+</tr>
+{% for q in inquiries %}
+<tr>
+<td>{{ q.created_at }}</td>
+<td>{{ q.name }}</td>
+<td>{{ q.shop }}</td>
+<td>{{ q.phone }}</td>
+<td>{{ q.product }}</td>
+<td>{{ q.quantity }}</td>
+<td>{{ q.message }}</td>
+<td>
+<form method="POST"
+action="/admin/inquiry-status/{{ q.id }}">
+<select name="inquiry_status">
+{% for status in ['New','Contacted','Completed'] %}
+<option value="{{ status }}"
+{% if q.inquiry_status == status %}selected{% endif %}>
+{{ status }}
+</option>
+{% endfor %}
+</select>
+<button type="submit">Save</button>
+</form>
+<form method="POST"
+action="/admin/inquiry-delete/{{ q.id }}">
+<button class="delete" type="submit"
+onclick="return confirm('Delete this enquiry?')">
+Delete
+</button>
+</form>
+</td>
+</tr>
+{% else %}
+<tr><td colspan="8">No enquiries received yet.</td></tr>
+{% endfor %}
+</table>
+</div>
+</div>
 
 </div>
 </body>
@@ -829,42 +634,86 @@ onsubmit="return confirm('Delete this inquiry?')">
 """
 
 
-# ==================================================
-# 9. HOMEPAGE
-# ==================================================
+# =====================================================
+# 9. EDIT PRODUCT PAGE
+# =====================================================
+
+EDIT_HTML = """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit Product</title>
+<style>
+body{font-family:Arial;background:#f1f4f8;padding:20px;}
+.box{max-width:500px;margin:auto;background:white;padding:25px;
+border-radius:10px;}
+input,textarea{width:100%;padding:12px;margin:8px 0;
+box-sizing:border-box;}
+button{padding:12px;background:#17477f;color:white;border:0;}
+</style>
+</head>
+<body>
+<div class="box">
+<h2>Edit Product</h2>
+<form method="POST">
+<input name="name" value="{{ p.name }}" required>
+<input name="category" value="{{ p.category }}">
+<input name="price" value="{{ p.price }}">
+<input name="image_url" type="url" value="{{ p.image_url }}">
+<textarea name="description">{{ p.description }}</textarea>
+<button type="submit">Save Changes</button>
+</form>
+<p><a href="/admin">Back to Admin</a></p>
+</div>
+</body>
+</html>
+"""
+
+
+# =====================================================
+# 10. ADMIN AUTHENTICATION
+# =====================================================
+
+def admin_required(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        if not session.get("admin_logged_in"):
+            return redirect(url_for("admin_login"))
+        return function(*args, **kwargs)
+    return wrapper
+
+
+# =====================================================
+# 11. HOME PAGE
+# =====================================================
 
 @app.route("/")
 def home():
-
     try:
         products = get_website_products()
-
+        return render_template_string(HTML, products=products)
     except Exception:
-        app.logger.exception("HOMEPAGE DATABASE ERROR")
-        products = [dict(p) for p in ORIGINAL_PRODUCTS]
-
-    return render_template_string(
-        HTML,
-        products=products
-    )
+        app.logger.exception("HOME PAGE DATABASE ERROR")
+        return "Website database error. Please try again later.", 500
 
 
-# ==================================================
-# 10. ENQUIRY ROUTES
-# ==================================================
+# =====================================================
+# 12. ENQUIRY PAGE
+# =====================================================
 
 @app.route("/enquiry")
 def enquiry():
+    product = request.args.get("product", "")
+    return render_template_string(FORM, product=product)
 
-    return render_template_string(
-        FORM,
-        product=request.args.get("product", "")
-    )
 
+# =====================================================
+# 13. SAVE ENQUIRY
+# =====================================================
 
 @app.route("/send", methods=["POST"])
 def send():
-
     try:
         name = request.form.get("name", "").strip()
         shop = request.form.get("shop", "").strip()
@@ -874,12 +723,10 @@ def send():
         message = request.form.get("message", "").strip()
 
         if not name or not phone:
-            return "Please enter your name and phone number.", 400
+            flash("Please enter your name and phone number.")
+            return redirect(url_for("enquiry"))
 
-        if len(name) > 150 or len(phone) > 30:
-            return "Please check your name and phone number.", 400
-
-        data = {
+        get_db().table("inquiries").insert({
             "name": name,
             "shop": shop,
             "phone": phone,
@@ -887,83 +734,60 @@ def send():
             "quantity": quantity,
             "message": message,
             "inquiry_status": "New"
-        }
-
-        get_db().table("inquiries").insert(data).execute()
-
-        app.logger.info("Customer inquiry saved successfully.")
+        }).execute()
 
         return """
-        <!doctype html>
-        <html>
-        <head>
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Inquiry Submitted</title>
-        </head>
-        <body style="font-family:Arial;text-align:center;padding:35px;background:#eef4fc">
         <h2>Thank you!</h2>
-        <p>Your enquiry was submitted successfully.</p>
-        <p>Samriddhi Enterprises will contact you soon.</p>
-        <a href="/">Return to website</a>
-        </body>
-        </html>
+        <p>Your enquiry has been submitted successfully.</p>
+        <a href="/">Back to Website</a>
         """
 
     except Exception:
-        app.logger.exception("INQUIRY SAVE ERROR")
-        return "Could not submit your enquiry. Please try again later.", 500
+        app.logger.exception("ENQUIRY INSERT FAILED")
+        return "Unable to save enquiry. Please try again later.", 500
 
 
-# ==================================================
-# 11. ADMIN LOGIN
-# ==================================================
+# =====================================================
+# 14. ADMIN LOGIN
+# =====================================================
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
-
-    error = ""
+    if not ADMIN_PASSWORD:
+        return "ADMIN_PASSWORD is missing from Render settings.", 500
 
     if request.method == "POST":
+        entered = request.form.get("password", "")
 
-        if not ADMIN_PASSWORD:
-            error = "Admin password is not configured."
-
-        elif hmac.compare_digest(
-            request.form.get("password", ""),
-            ADMIN_PASSWORD
-        ):
-
+        if hmac.compare_digest(entered, ADMIN_PASSWORD):
             session.clear()
-            session["admin"] = True
+            session["admin_logged_in"] = True
+            return redirect(url_for("admin_dashboard"))
 
-            return redirect(url_for("admin"))
+        flash("Incorrect password.")
 
-        else:
-            error = "Incorrect password."
+    return render_template_string(LOGIN_HTML)
 
-    return render_template_string(
-        LOGIN_HTML,
-        error=error
-    )
 
+# =====================================================
+# 15. ADMIN LOGOUT
+# =====================================================
 
 @app.route("/admin/logout")
 def admin_logout():
-
     session.clear()
     return redirect(url_for("admin_login"))
 
 
-# ==================================================
-# 12. ADMIN DASHBOARD
-# ==================================================
+# =====================================================
+# 16. ADMIN DASHBOARD
+# =====================================================
 
 @app.route("/admin")
 @admin_required
-def admin():
-
+def admin_dashboard():
     try:
-        products = get_database_products()
+        products = get_website_products()
         inquiries = get_database_inquiries()
 
         return render_template_string(
@@ -972,29 +796,170 @@ def admin():
             inquiries=inquiries
         )
 
-    except Exception as error:
+    except Exception:
         app.logger.exception("ADMIN DATABASE ERROR")
-
         return (
-            "Admin database error: "
-            + str(error),
+            "Admin database error. Check Render Runtime Logs "
+            "for the full traceback.",
             500
         )
 
 
-# ==================================================
-# 13. ADD PRODUCT
-# ==================================================
+# =====================================================
+# 17. ADD PRODUCT
+# =====================================================
 
 @app.route("/admin/add", methods=["POST"])
 @admin_required
-def admin_add():
-
+def add_product():
     try:
         name = request.form.get("name", "").strip()
-        category = request.form.get("category", "").strip()
-        description = request.form.get("description", "").strip()
-        image_url = request.form.get("image_url", "").strip()
 
         if not name:
-            return "Product name is requir
+            flash("Product name is required.")
+            return redirect(url_for("admin_dashboard"))
+
+        get_db().table("products").insert({
+            "name": name,
+            "category": request.form.get("category", "").strip(),
+            "price": request.form.get("price", "").strip(),
+            "description": request.form.get("description", "").strip(),
+            "image_url": request.form.get("image_url", "").strip()
+        }).execute()
+
+        flash("Product added successfully.")
+
+    except Exception:
+        app.logger.exception("PRODUCT INSERT FAILED")
+        flash("Could not add product. Check Render Runtime Logs.")
+
+    return redirect(url_for("admin_dashboard"))
+
+
+# =====================================================
+# 18. EDIT PRODUCT
+# =====================================================
+
+@app.route("/admin/edit/<int:product_id>", methods=["GET", "POST"])
+@admin_required
+def edit_product(product_id):
+    try:
+        db = get_db()
+
+        if request.method == "POST":
+            db.table("products").update({
+                "name": request.form.get("name", "").strip(),
+                "category": request.form.get("category", "").strip(),
+                "price": request.form.get("price", "").strip(),
+                "description": request.form.get("description", "").strip(),
+                "image_url": request.form.get("image_url", "").strip()
+            }).eq("id", product_id).execute()
+
+            flash("Product updated successfully.")
+            return redirect(url_for("admin_dashboard"))
+
+        result = (
+            db.table("products")
+            .select("*")
+            .eq("id", product_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not result.data:
+            return "Product not found.", 404
+
+        return render_template_string(
+            EDIT_HTML,
+            p=result.data[0]
+        )
+
+    except Exception:
+        app.logger.exception("PRODUCT UPDATE FAILED")
+        return "Could not edit product. Check Render Runtime Logs.", 500
+
+
+# =====================================================
+# 19. DELETE PRODUCT
+# =====================================================
+
+@app.route("/admin/delete/<int:product_id>", methods=["POST"])
+@admin_required
+def delete_product(product_id):
+    try:
+        get_db().table("products").delete().eq(
+            "id", product_id
+        ).execute()
+
+        flash("Product deleted successfully.")
+
+    except Exception:
+        app.logger.exception("PRODUCT DELETE FAILED")
+        flash("Could not delete product. Check Render Runtime Logs.")
+
+    return redirect(url_for("admin_dashboard"))
+
+
+# =====================================================
+# 20. UPDATE ENQUIRY STATUS
+# =====================================================
+
+@app.route(
+    "/admin/inquiry-status/<int:inquiry_id>",
+    methods=["POST"]
+)
+@admin_required
+def update_inquiry_status(inquiry_id):
+    try:
+        status = request.form.get("inquiry_status", "New")
+
+        if status not in ["New", "Contacted", "Completed"]:
+            return "Invalid status.", 400
+
+        get_db().table("inquiries").update({
+            "inquiry_status": status
+        }).eq("id", inquiry_id).execute()
+
+        flash("Enquiry status updated.")
+
+    except Exception:
+        app.logger.exception("INQUIRY STATUS UPDATE FAILED")
+        flash("Could not update enquiry status.")
+
+    return redirect(url_for("admin_dashboard"))
+
+
+# =====================================================
+# 21. DELETE ENQUIRY
+# =====================================================
+
+@app.route(
+    "/admin/inquiry-delete/<int:inquiry_id>",
+    methods=["POST"]
+)
+@admin_required
+def delete_inquiry(inquiry_id):
+    try:
+        get_db().table("inquiries").delete().eq(
+            "id", inquiry_id
+        ).execute()
+
+        flash("Enquiry deleted.")
+
+    except Exception:
+        app.logger.exception("INQUIRY DELETE FAILED")
+        flash("Could not delete enquiry.")
+
+    return redirect(url_for("admin_dashboard"))
+
+
+# =====================================================
+# 22. START APP
+# =====================================================
+
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
+    )
