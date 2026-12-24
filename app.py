@@ -1,6 +1,7 @@
 import os
 import hmac
 import logging
+import re
 from functools import wraps
 
 from flask import (
@@ -26,9 +27,7 @@ app.config.update(
 
 logging.basicConfig(level=logging.INFO)
 
-SUPABASE_URL = (
-    os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-)
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
@@ -37,8 +36,6 @@ supabase = None
 
 # ==================================================
 # 2. ORIGINAL SIX PRODUCTS
-# These remain on your original website.
-# No products are automatically inserted into Supabase.
 # ==================================================
 
 ORIGINAL_PRODUCTS = [
@@ -117,7 +114,6 @@ def get_database_products():
 def get_website_products():
     database_products = get_database_products()
 
-    # Match database products to original products by name.
     database_by_name = {
         (p.get("name") or "").strip().lower(): p
         for p in database_products
@@ -126,7 +122,6 @@ def get_website_products():
     website_products = []
     original_names = set()
 
-    # Preserve all six original product cards.
     for original in ORIGINAL_PRODUCTS:
         name = original["name"]
         key = name.lower()
@@ -143,7 +138,6 @@ def get_website_products():
 
         website_products.append(product)
 
-    # Display any additional products added through the admin panel.
     for product in database_products:
         name = (product.get("name") or "").strip()
 
@@ -155,11 +149,42 @@ def get_website_products():
     return website_products
 
 
+def get_database_inquiries():
+    result = (
+        get_db()
+        .table("inquiries")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    inquiries = result.data or []
+
+    for inquiry in inquiries:
+        phone = re.sub(
+            r"\D",
+            "",
+            str(inquiry.get("phone") or "")
+        )
+
+        if len(phone) == 10:
+            whatsapp_phone = "91" + phone
+        elif len(phone) == 12 and phone.startswith("91"):
+            whatsapp_phone = phone
+        else:
+            whatsapp_phone = ""
+
+        inquiry["whatsapp_phone"] = whatsapp_phone
+
+    return inquiries
+
+
 # ==================================================
 # 4. ADMIN LOGIN PROTECTION
 # ==================================================
 
 def admin_required(function):
+
     @wraps(function)
     def wrapper(*args, **kwargs):
 
@@ -376,11 +401,8 @@ alt="MAS products: glass cleaner, detergent, hand wash and herbal care"
 <div class="features">
 
     <div class="feature">✓ Genuine Products</div>
-
     <div class="feature">★ Wholesale Pricing</div>
-
     <div class="feature">➜ Reliable Service</div>
-
     <div class="feature">🤝 Business Partnership</div>
 
 </div>
@@ -558,7 +580,10 @@ button{
 
 <input name="shop" placeholder="Shop / business name">
 
-<input name="phone" placeholder="Mobile number" required>
+<input name="phone"
+type="tel"
+placeholder="Mobile number"
+required>
 
 <input name="product"
 value="{{ product }}"
@@ -673,10 +698,11 @@ body{
     padding:18px;
     margin-bottom:18px;
     border-radius:12px;
-    box-shadow:0 2px 8px #0001
+    box-shadow:0 2px 8px #0001;
+    overflow-wrap:anywhere
 }
 
-input,textarea{
+input,textarea,select{
     width:100%;
     box-sizing:border-box;
     padding:11px;
@@ -691,11 +717,22 @@ button{
     color:white;
     border:0;
     border-radius:6px;
-    margin-top:8px
+    margin-top:8px;
+    cursor:pointer
 }
 
 .delete{
     background:#c62828
+}
+
+.contact{
+    display:inline-block;
+    background:#19a83b;
+    color:white;
+    padding:11px 16px;
+    border-radius:6px;
+    text-decoration:none;
+    margin-top:8px
 }
 
 </style>
@@ -713,6 +750,9 @@ button{
 |
 <a href="/admin/logout">Logout</a>
 </p>
+
+
+<!-- ADD PRODUCT -->
 
 <div class="panel">
 
@@ -742,6 +782,9 @@ placeholder="Direct product image URL">
 </form>
 
 </div>
+
+
+<!-- PRODUCTS -->
 
 <h2>Products in Database</h2>
 
@@ -795,6 +838,92 @@ Delete Product
 
 {% endfor %}
 
+
+<!-- CUSTOMER INQUIRIES -->
+
+<h2>Customer Inquiries</h2>
+
+{% for q in inquiries %}
+
+<div class="panel">
+
+<h3>{{ q.name }}</h3>
+
+<p><b>Received:</b> {{ q.created_at }}</p>
+
+<p><b>Shop:</b> {{ q.shop or 'Not provided' }}</p>
+
+<p><b>Phone:</b> {{ q.phone }}</p>
+
+<p><b>Product:</b> {{ q.product or 'Not specified' }}</p>
+
+<p><b>Quantity:</b> {{ q.quantity or 'Not specified' }}</p>
+
+<p><b>Message:</b> {{ q.message or 'No message' }}</p>
+
+<p>
+<b>Status:</b> {{ q.inquiry_status or 'New' }}
+</p>
+
+{% if q.whatsapp_phone %}
+
+<a class="contact"
+href="https://wa.me/{{ q.whatsapp_phone }}"
+target="_blank"
+rel="noopener">
+Contact on WhatsApp
+</a>
+
+{% endif %}
+
+<form action="/admin/inquiry-status/{{ q.id }}"
+method="POST">
+
+<label>Update inquiry status</label>
+
+<select name="status">
+
+<option value="New"
+{% if q.inquiry_status == 'New' %}selected{% endif %}>
+New
+</option>
+
+<option value="Contacted"
+{% if q.inquiry_status == 'Contacted' %}selected{% endif %}>
+Contacted
+</option>
+
+<option value="Completed"
+{% if q.inquiry_status == 'Completed' %}selected{% endif %}>
+Completed
+</option>
+
+</select>
+
+<button type="submit">Update Status</button>
+
+</form>
+
+<form action="/admin/inquiry-delete/{{ q.id }}"
+method="POST"
+onsubmit="return confirm('Delete this inquiry?')">
+
+<button class="delete" type="submit">
+Delete Inquiry
+</button>
+
+</form>
+
+</div>
+
+{% else %}
+
+<div class="panel">
+<p>No customer inquiries yet.</p>
+</div>
+
+{% endfor %}
+
 </div>
 
 </body>
@@ -816,7 +945,6 @@ def home():
     except Exception:
         app.logger.exception("HOMEPAGE DATABASE ERROR")
 
-        # Original products remain visible if database is unavailable.
         products = [
             dict(p) for p in ORIGINAL_PRODUCTS
         ]
@@ -843,23 +971,62 @@ def enquiry():
 @app.route("/send", methods=["POST"])
 def send():
 
-    name = request.form.get("name", "").strip()
-    phone = request.form.get("phone", "").strip()
+    try:
+        name = request.form.get("name", "").strip()
+        shop = request.form.get("shop", "").strip()
+        phone = request.form.get("phone", "").strip()
+        product = request.form.get("product", "").strip()
+        quantity = request.form.get("quantity", "").strip()
+        message = request.form.get("message", "").strip()
 
-    if not name or not phone:
-        return "Please enter your name and phone number.", 400
+        if not name or not phone:
+            return (
+                "Please enter your name and phone number.",
+                400
+            )
 
-    app.logger.info(
-        "Enquiry received for product: %s",
-        request.form.get("product", "")
-    )
+        if len(name) > 150 or len(phone) > 30:
+            return "Please check your name and phone number.", 400
 
-    return """
-    <h2>Thank you! Your enquiry was submitted.</h2>
-    <p><a href="/">Return to website</a></p>
-    <p>For a direct reply, use either WhatsApp number
-    on the Contact section.</p>
-    """
+        data = {
+            "name": name,
+            "shop": shop,
+            "phone": phone,
+            "product": product,
+            "quantity": quantity,
+            "message": message,
+            "inquiry_status": "New"
+        }
+
+        get_db().table("inquiries").insert(data).execute()
+
+        app.logger.info(
+            "New customer inquiry saved successfully."
+        )
+
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Inquiry Submitted</title>
+        </head>
+        <body style="font-family:Arial;text-align:center;padding:35px;background:#eef4fc">
+        <h2>Thank you!</h2>
+        <p>Your enquiry was submitted successfully.</p>
+        <p>Samriddhi Enterprises will contact you soon.</p>
+        <a href="/">Return to website</a>
+        </body>
+        </html>
+        """
+
+    except Exception:
+        app.logger.exception("INQUIRY SAVE ERROR")
+
+        return (
+            "Could not submit your enquiry. Please try again later.",
+            500
+        )
 
 
 # ==================================================
@@ -912,16 +1079,16 @@ def admin_logout():
 def admin():
 
     try:
-
         products = get_database_products()
+        inquiries = get_database_inquiries()
 
         return render_template_string(
             ADMIN_HTML,
-            products=products
+            products=products,
+            inquiries=inquiries
         )
 
     except Exception:
-
         app.logger.exception("ADMIN DATABASE ERROR")
 
         return (
@@ -939,7 +1106,6 @@ def admin():
 def admin_add():
 
     try:
-
         name = request.form.get("name", "").strip()
 
         price = float(request.form.get("price") or 0)
@@ -963,7 +1129,6 @@ def admin_add():
         return redirect(url_for("admin"))
 
     except Exception:
-
         app.logger.exception("ADD PRODUCT ERROR")
 
         return (
@@ -981,7 +1146,6 @@ def admin_add():
 def admin_edit(product_id):
 
     try:
-
         name = request.form.get("name", "").strip()
 
         price = float(request.form.get("price") or 0)
@@ -1007,7 +1171,6 @@ def admin_edit(product_id):
         return redirect(url_for("admin"))
 
     except Exception:
-
         app.logger.exception("EDIT PRODUCT ERROR")
 
         return (
@@ -1025,7 +1188,6 @@ def admin_edit(product_id):
 def admin_delete(product_id):
 
     try:
-
         get_db().table("products").delete().eq(
             "id", product_id
         ).execute()
@@ -1033,7 +1195,6 @@ def admin_delete(product_id):
         return redirect(url_for("admin"))
 
     except Exception:
-
         app.logger.exception("DELETE PRODUCT ERROR")
 
         return (
@@ -1043,7 +1204,68 @@ def admin_delete(product_id):
 
 
 # ==================================================
-# 16. START APPLICATION
+# 16. UPDATE INQUIRY STATUS
+# ==================================================
+
+@app.route(
+    "/admin/inquiry-status/<int:inquiry_id>",
+    methods=["POST"]
+)
+@admin_required
+def inquiry_status(inquiry_id):
+
+    try:
+        status = request.form.get("status", "New")
+
+        if status not in ["New", "Contacted", "Completed"]:
+            return "Invalid inquiry status.", 400
+
+        get_db().table("inquiries").update({
+            "inquiry_status": status
+        }).eq(
+            "id", inquiry_id
+        ).execute()
+
+        return redirect(url_for("admin"))
+
+    except Exception:
+        app.logger.exception("INQUIRY STATUS ERROR")
+
+        return (
+            "Could not update inquiry. Check Render Runtime Logs.",
+            500
+        )
+
+
+# ==================================================
+# 17. DELETE INQUIRY
+# ==================================================
+
+@app.route(
+    "/admin/inquiry-delete/<int:inquiry_id>",
+    methods=["POST"]
+)
+@admin_required
+def inquiry_delete(inquiry_id):
+
+    try:
+        get_db().table("inquiries").delete().eq(
+            "id", inquiry_id
+        ).execute()
+
+        return redirect(url_for("admin"))
+
+    except Exception:
+        app.logger.exception("INQUIRY DELETE ERROR")
+
+        return (
+            "Could not delete inquiry. Check Render Runtime Logs.",
+            500
+        )
+
+
+# ==================================================
+# 18. START APPLICATION
 # ==================================================
 
 if __name__ == "__main__":
