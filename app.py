@@ -9,7 +9,10 @@ from flask import (
 )
 from supabase import create_client
 
-# ---------------- APP SETTINGS ----------------
+
+# ==================================================
+# 1. APP SETTINGS
+# ==================================================
 
 app = Flask(__name__)
 
@@ -23,28 +26,83 @@ app.config.update(
 
 logging.basicConfig(level=logging.INFO)
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL")
+SUPABASE_URL = (
+    os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+)
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
 supabase = None
 
 
-# ---------------- DATABASE ----------------
+# ==================================================
+# 2. ORIGINAL SIX PRODUCTS
+# These remain on your original website.
+# No products are automatically inserted into Supabase.
+# ==================================================
+
+ORIGINAL_PRODUCTS = [
+    {
+        "name": "MAS Glass Cleaner",
+        "category": "Cleaning Products",
+        "emoji": "🧴",
+        "image_url": ""
+    },
+    {
+        "name": "MAS Detergent",
+        "category": "Laundry Care",
+        "emoji": "🫧",
+        "image_url": ""
+    },
+    {
+        "name": "MAS Hand Wash",
+        "category": "Personal Care",
+        "emoji": "🧼",
+        "image_url": ""
+    },
+    {
+        "name": "MAS Ayush Immunity Syrup",
+        "category": "Ayurvedic Care",
+        "emoji": "🌿",
+        "image_url": ""
+    },
+    {
+        "name": "MAS Herbal Chyawanprash",
+        "category": "Ayurvedic Care",
+        "emoji": "🍃",
+        "image_url": ""
+    },
+    {
+        "name": "MAS Herbal Pain Relief Oil",
+        "category": "Herbal Care",
+        "emoji": "🌱",
+        "image_url": ""
+    }
+]
+
+
+# ==================================================
+# 3. SUPABASE DATABASE
+# ==================================================
 
 def get_db():
     global supabase
 
     if not SUPABASE_URL or not SUPABASE_KEY:
-        raise RuntimeError("SUPABASE_URL or SUPABASE_KEY is missing.")
+        raise RuntimeError(
+            "SUPABASE_URL or SUPABASE_KEY is missing."
+        )
 
     if supabase is None:
-        supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+        supabase = create_client(
+            SUPABASE_URL,
+            SUPABASE_KEY
+        )
 
     return supabase
 
 
-def get_products():
+def get_database_products():
     result = (
         get_db()
         .table("products")
@@ -52,155 +110,382 @@ def get_products():
         .order("id")
         .execute()
     )
+
     return result.data or []
 
 
-# ---------------- ADMIN SECURITY ----------------
+def get_website_products():
+    database_products = get_database_products()
+
+    # Match database products to original products by name.
+    database_by_name = {
+        (p.get("name") or "").strip().lower(): p
+        for p in database_products
+    }
+
+    website_products = []
+    original_names = set()
+
+    # Preserve all six original product cards.
+    for original in ORIGINAL_PRODUCTS:
+        name = original["name"]
+        key = name.lower()
+        original_names.add(key)
+
+        saved = database_by_name.get(key)
+
+        if saved:
+            product = dict(original)
+            product.update(saved)
+            product["emoji"] = original["emoji"]
+        else:
+            product = dict(original)
+
+        website_products.append(product)
+
+    # Display any additional products added through the admin panel.
+    for product in database_products:
+        name = (product.get("name") or "").strip()
+
+        if name.lower() not in original_names:
+            product = dict(product)
+            product["emoji"] = "📦"
+            website_products.append(product)
+
+    return website_products
+
+
+# ==================================================
+# 4. ADMIN LOGIN PROTECTION
+# ==================================================
 
 def admin_required(function):
     @wraps(function)
     def wrapper(*args, **kwargs):
+
         if not session.get("admin"):
             return redirect(url_for("admin_login"))
+
         return function(*args, **kwargs)
+
     return wrapper
 
 
-# ---------------- HOMEPAGE ----------------
+# ==================================================
+# 5. ORIGINAL WEBSITE DESIGN
+# ==================================================
 
-HOME_HTML = """
-<!DOCTYPE html>
-<html>
+HTML = """
+<!doctype html>
+<html lang="en">
+
 <head>
-    <title>Samriddhi Enterprises</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        body {
-            margin: 0;
-            font-family: Arial, sans-serif;
-            background: #f5f7fb;
-            color: #222;
-        }
-        header {
-            background: #123d35;
-            color: white;
-            padding: 24px 15px;
-            text-align: center;
-        }
-        nav {
-            background: #092c27;
-            padding: 12px;
-            text-align: center;
-        }
-        nav a {
-            color: white;
-            text-decoration: none;
-            margin: 10px;
-        }
-        .hero {
-            text-align: center;
-            padding: 45px 15px;
-            background: #e2f2eb;
-        }
-        .hero h2 {
-            color: #123d35;
-        }
-        .products {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 18px;
-            padding: 20px;
-            max-width: 1100px;
-            margin: auto;
-        }
-        .product {
-            background: white;
-            border-radius: 12px;
-            padding: 16px;
-            box-shadow: 0 3px 12px #0001;
-            text-align: center;
-        }
-        .product img {
-            width: 100%;
-            height: 170px;
-            object-fit: contain;
-        }
-        .product h3 {
-            color: #123d35;
-        }
-        .contact {
-            background: #e2f2eb;
-            text-align: center;
-            padding: 25px;
-        }
-        footer {
-            background: #092c27;
-            color: white;
-            text-align: center;
-            padding: 18px;
-        }
-        .btn {
-            display: inline-block;
-            background: #16734f;
-            color: white;
-            padding: 10px 18px;
-            border-radius: 6px;
-            text-decoration: none;
-        }
-    </style>
+
+<meta name="google-site-verification"
+content="is3pG6yRMpg6earNRQIgma-nm3wiiut7ZFlGVCoxyr4" />
+
+<meta charset="utf-8">
+
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<title>SAMRIDDHI ENTERPRISES | Wholesale Supplier</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{
+    margin:0;
+    font-family:Arial,sans-serif;
+    background:#f3f7fc;
+    color:#102f61
+}
+
+.top{
+    background:#07377f;
+    color:white;
+    text-align:center;
+    padding:9px;
+    font-size:13px
+}
+
+header{
+    background:white;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:15px;
+    padding:16px 5%;
+    box-shadow:0 2px 10px #0001;
+    flex-wrap:wrap
+}
+
+.brand{
+    font-size:clamp(22px,4vw,34px);
+    font-weight:900;
+    line-height:1.05;
+    color:#07377f
+}
+
+.brand span{
+    color:#ed7b18;
+    display:block
+}
+
+.tag{
+    font-size:12px;
+    font-style:italic;
+    text-align:right
+}
+
+nav a{
+    color:#07377f;
+    text-decoration:none;
+    font-weight:bold;
+    margin:0 8px;
+    font-size:14px
+}
+
+.whatsapp{
+    display:inline-block;
+    background:#19a83b;
+    color:white;
+    padding:12px 16px;
+    border-radius:24px;
+    text-decoration:none;
+    font-weight:bold;
+    margin:5px
+}
+
+.hero img{
+    width:100%;
+    height:auto;
+    display:block
+}
+
+section{
+    padding:34px 5%;
+    text-align:center
+}
+
+h2{color:#07377f}
+
+.features,.products{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:14px
+}
+
+.feature,.product{
+    background:white;
+    padding:18px;
+    border-radius:12px;
+    box-shadow:0 2px 10px #0001
+}
+
+.product .emoji{
+    font-size:38px
+}
+
+.product img{
+    width:100%;
+    height:110px;
+    object-fit:contain
+}
+
+.product h3{
+    margin:10px 0 6px
+}
+
+.product p{
+    font-size:13px;
+    color:#53657e
+}
+
+.btn{
+    display:inline-block;
+    background:#07377f;
+    color:white;
+    padding:11px 16px;
+    border-radius:7px;
+    text-decoration:none;
+    font-weight:bold
+}
+
+.about{background:#e8f1ff}
+
+footer{
+    background:#07377f;
+    color:white;
+    text-align:center;
+    padding:25px
+}
+
+@media(max-width:600px){
+    header{justify-content:center;text-align:center}
+    nav{width:100%;text-align:center}
+    nav a{display:inline-block;margin:7px 5px}
+}
+
+</style>
+
 </head>
+
 <body>
 
+<div class="top">
+Wholesale Supplier • Laxmanpur Block, Pratapgarh, Uttar Pradesh
+</div>
+
 <header>
-    <h1>Samriddhi Enterprises</h1>
-    <p>Quality Products. Trusted Service.</p>
-</header>
+
+<div>
+    <div class="brand">
+        SAMRIDDHI
+        <span>ENTERPRISES</span>
+    </div>
+
+    <div class="tag">Grow Together...</div>
+</div>
 
 <nav>
-    <a href="/">Home</a>
+    <a href="#home">Home</a>
     <a href="#products">Products</a>
+    <a href="#about">About</a>
     <a href="#contact">Contact</a>
 </nav>
 
-<section class="hero">
-    <h2>Welcome to Samriddhi Enterprises</h2>
-    <p>Explore our range of products.</p>
-    <a class="btn" href="#products">Explore Products</a>
+<a class="whatsapp" href="#contact">
+    WhatsApp Enquiry
+</a>
+
+</header>
+
+<div class="hero" id="home">
+
+<img
+src="/static/mas_products.jpg"
+alt="MAS products: glass cleaner, detergent, hand wash and herbal care"
+>
+
+</div>
+
+<section>
+
+<div class="features">
+
+    <div class="feature">✓ Genuine Products</div>
+
+    <div class="feature">★ Wholesale Pricing</div>
+
+    <div class="feature">➜ Reliable Service</div>
+
+    <div class="feature">🤝 Business Partnership</div>
+
+</div>
+
 </section>
 
-<h2 id="products" style="text-align:center;">Our Products</h2>
+<section id="products">
 
-<section class="products">
-    {% for p in products %}
-    <div class="product">
-        {% if p.image_url %}
+<h2>Our MAS Products</h2>
+
+<p>Product range shown from our collection</p>
+
+<div class="products">
+
+{% for p in products %}
+
+<div class="product">
+
+    {% if p.image_url %}
+
         <img src="{{ p.image_url }}" alt="{{ p.name }}">
-        {% else %}
-        <div style="font-size:65px;padding:35px;">📦</div>
-        {% endif %}
 
-        <h3>{{ p.name }}</h3>
-        <p>{{ p.category or "" }}</p>
-        <p>{{ p.description or "" }}</p>
-        <p><b>Price: ₹{{ p.price }}</b></p>
-        <a class="btn" href="{{ url_for('enquiry', product=p.name) }}">
-            Enquire Now
-        </a>
-    </div>
     {% else %}
-    <p>No products available yet.</p>
-    {% endfor %}
+
+        <div class="emoji">{{ p.emoji }}</div>
+
+    {% endif %}
+
+    <h3>{{ p.name }}</h3>
+
+    <p>{{ p.category or "" }}</p>
+
+    <a class="btn"
+       href="{{ url_for('enquiry', product=p.name) }}">
+       Enquire Now
+    </a>
+
+</div>
+
+{% endfor %}
+
+</div>
+
 </section>
 
-<section class="contact" id="contact">
-    <h2>Contact Us</h2>
-    <p>For product enquiries, contact Samriddhi Enterprises.</p>
-    <p>Please use the enquiry option on a product.</p>
+<section class="about" id="about">
+
+<h2>About Samriddhi Enterprises</h2>
+
+<p>
+Wholesale supplier associated with MAS Marketing Multi Services,
+offering cleaning, home care, personal care and herbal products.
+</p>
+
+<p>
+<b>Address:</b>
+Laxmanpur Block, Pratapgarh, Uttar Pradesh, India
+</p>
+
+</section>
+
+<section id="contact">
+
+<h2>Wholesale Enquiry</h2>
+
+<p>
+Contact either number for product availability and bulk orders.
+</p>
+
+<a class="whatsapp"
+href="https://wa.me/918127749197?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
+
+WhatsApp 8127749197
+
+</a>
+
+<a class="whatsapp"
+href="https://wa.me/919198866377?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
+
+WhatsApp 9198866377
+
+</a>
+
+<p>
+<a class="btn" href="/enquiry">
+Fill Enquiry Form
+</a>
+</p>
+
 </section>
 
 <footer>
-    <p>© Samriddhi Enterprises</p>
-    <a href="/admin/login" style="color:white;">Admin Login</a>
+
+<b>SAMRIDDHI ENTERPRISES</b>
+
+<p>Powered by MAS Marketing Multi Services</p>
+
+<small>© 2026 Samriddhi Enterprises</small>
+
+<br><br>
+
+<a href="/admin/login" style="color:white;font-size:12px;">
+Admin Login
+</a>
+
 </footer>
 
 </body>
@@ -208,269 +493,455 @@ HOME_HTML = """
 """
 
 
-# ---------------- ENQUIRY PAGE ----------------
+# ==================================================
+# 6. ORIGINAL ENQUIRY FORM
+# ==================================================
 
-ENQUIRY_HTML = """
-<!DOCTYPE html>
+FORM = """
+
+<!doctype html>
 <html>
+
 <head>
-    <title>Product Enquiry</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<title>Wholesale Enquiry</title>
+
+<style>
+
+body{
+    font-family:Arial;
+    background:#eef4fc;
+    padding:20px;
+    color:#123
+}
+
+form{
+    max-width:480px;
+    margin:25px auto;
+    background:white;
+    padding:22px;
+    border-radius:12px
+}
+
+input,textarea{
+    width:100%;
+    padding:12px;
+    margin:8px 0 14px;
+    border:1px solid #ccd4df;
+    border-radius:6px
+}
+
+button{
+    width:100%;
+    padding:13px;
+    background:#07377f;
+    color:white;
+    border:0;
+    border-radius:6px;
+    font-weight:bold
+}
+
+</style>
+
 </head>
-<body style="font-family:Arial;padding:25px;">
-    <h2>Product Enquiry</h2>
-    <p>Selected product: <b>{{ product }}</b></p>
 
-    <form action="/send" method="POST">
-        <input type="hidden" name="product" value="{{ product }}">
-        <p><input name="name" placeholder="Your name" required></p>
-        <p><input name="phone" placeholder="Your phone number" required></p>
-        <p><textarea name="message" placeholder="Your message"></textarea></p>
-        <button type="submit">Submit Enquiry</button>
-    </form>
+<body>
 
-    <p><a href="/">Return to website</a></p>
+<form method="post" action="/send">
+
+<h2>Wholesale Enquiry</h2>
+
+<input name="name" placeholder="Your name" required>
+
+<input name="shop" placeholder="Shop / business name">
+
+<input name="phone" placeholder="Mobile number" required>
+
+<input name="product"
+value="{{ product }}"
+placeholder="Product interested in">
+
+<input name="quantity" placeholder="Required quantity">
+
+<textarea name="message"
+rows="4" placeholder="Message"></textarea>
+
+<button type="submit">Submit Enquiry</button>
+
+<p><a href="/">Back to website</a></p>
+
+</form>
+
 </body>
 </html>
+
 """
 
 
-# ---------------- LOGIN PAGE ----------------
+# ==================================================
+# 7. ADMIN LOGIN PAGE
+# ==================================================
 
 LOGIN_HTML = """
-<!DOCTYPE html>
+
+<!doctype html>
 <html>
+
 <head>
-    <title>Admin Login</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<title>Admin Login</title>
+
 </head>
-<body style="font-family:Arial;background:#f1f5f4;padding:30px;">
-    <div style="max-width:350px;margin:50px auto;background:white;padding:25px;border-radius:12px;">
-        <h2>Admin Login</h2>
 
-        {% if error %}
-        <p style="color:red;">{{ error }}</p>
-        {% endif %}
+<body style="font-family:Arial;background:#eef4fc;padding:25px">
 
-        <form method="POST">
-            <input
-                type="password"
-                name="password"
-                placeholder="Admin password"
-                required
-                style="width:95%;padding:12px;margin:12px 0;"
-            >
-            <button
-                type="submit"
-                style="padding:12px;width:100%;background:#16734f;color:white;border:0;"
-            >
-                Login
-            </button>
-        </form>
+<div style="max-width:380px;margin:50px auto;background:white;padding:25px;border-radius:12px">
 
-        <p><a href="/">Back to website</a></p>
-    </div>
-</body>
-</html>
-"""
+<h2>Samriddhi Admin Login</h2>
 
+{% if error %}
+<p style="color:red">{{ error }}</p>
+{% endif %}
 
-# ---------------- ADMIN DASHBOARD ----------------
+<form method="POST">
 
-ADMIN_HTML = """
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Admin Dashboard</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>
-        body {
-            font-family: Arial;
-            background: #f2f5f4;
-            padding: 15px;
-        }
-        .container {
-            max-width: 850px;
-            margin: auto;
-        }
-        .panel {
-            background: white;
-            padding: 18px;
-            margin-bottom: 20px;
-            border-radius: 10px;
-        }
-        input, textarea {
-            box-sizing: border-box;
-            width: 100%;
-            padding: 11px;
-            margin: 7px 0;
-        }
-        button {
-            padding: 10px 15px;
-            background: #16734f;
-            color: white;
-            border: 0;
-            border-radius: 5px;
-            cursor: pointer;
-        }
-        .delete {
-            background: #c62828;
-        }
-    </style>
-</head>
-<body>
-<div class="container">
+<input
+type="password"
+name="password"
+placeholder="Admin Password"
+required
+style="width:95%;padding:12px;margin:12px 0">
 
-    <h1>Admin Dashboard</h1>
-    <p>Manage your website products here.</p>
-    <p><a href="/" target="_blank">View Website</a> |
-       <a href="/admin/logout">Logout</a></p>
+<button
+type="submit"
+style="width:100%;padding:12px;background:#07377f;color:white;border:0">
 
-    <div class="panel">
-        <h2>Add New Product</h2>
+Login
 
-        <form action="/admin/add" method="POST">
-            <input name="name" placeholder="Product name" required>
-            <input name="price" type="number" min="0" step="0.01" placeholder="Price">
-            <input name="category" placeholder="Category">
-            <textarea name="description" placeholder="Product description"></textarea>
-            <input name="image_url" type="url" placeholder="Product image URL">
+</button>
 
-            <button type="submit">Add Product</button>
-        </form>
-    </div>
+</form>
 
-    <h2>Existing Products</h2>
-
-    {% for p in products %}
-    <div class="panel">
-        <h3>{{ p.name }}</h3>
-
-        <form action="/admin/edit/{{ p.id }}" method="POST">
-            <input name="name" value="{{ p.name }}" required>
-            <input name="price" type="number" min="0" step="0.01"
-                   value="{{ p.price or 0 }}">
-            <input name="category" value="{{ p.category or '' }}">
-            <textarea name="description">{{ p.description or '' }}</textarea>
-            <input name="image_url" type="url"
-                   value="{{ p.image_url or '' }}"
-                   placeholder="Product image URL">
-
-            <button type="submit">Save Changes</button>
-        </form>
-
-        <form action="/admin/delete/{{ p.id }}" method="POST"
-              onsubmit="return confirm('Delete this product?');">
-            <button class="delete" type="submit">Delete Product</button>
-        </form>
-    </div>
-    {% else %}
-    <div class="panel">
-        <p>No products added yet. Use the form above to add your first product.</p>
-    </div>
-    {% endfor %}
+<p><a href="/">Back to Website</a></p>
 
 </div>
+
 </body>
 </html>
+
 """
 
 
-# ---------------- WEBSITE ROUTES ----------------
+# ==================================================
+# 8. ADMIN DASHBOARD
+# ==================================================
+
+ADMIN_HTML = """
+
+<!doctype html>
+<html>
+
+<head>
+
+<meta name="viewport"
+content="width=device-width,initial-scale=1">
+
+<title>Samriddhi Admin Dashboard</title>
+
+<style>
+
+body{
+    font-family:Arial;
+    background:#f3f7fc;
+    padding:15px;
+    color:#123
+}
+
+.container{
+    max-width:850px;
+    margin:auto
+}
+
+.panel{
+    background:white;
+    padding:18px;
+    margin-bottom:18px;
+    border-radius:12px;
+    box-shadow:0 2px 8px #0001
+}
+
+input,textarea{
+    width:100%;
+    box-sizing:border-box;
+    padding:11px;
+    margin:7px 0;
+    border:1px solid #ccd4df;
+    border-radius:6px
+}
+
+button{
+    padding:11px 16px;
+    background:#07377f;
+    color:white;
+    border:0;
+    border-radius:6px;
+    margin-top:8px
+}
+
+.delete{
+    background:#c62828
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>Samriddhi Admin Dashboard</h1>
+
+<p>
+<a href="/" target="_blank">View Website</a>
+|
+<a href="/admin/logout">Logout</a>
+</p>
+
+<div class="panel">
+
+<h2>Add New Product</h2>
+
+<form action="/admin/add" method="POST">
+
+<input name="name"
+placeholder="Product name" required>
+
+<input name="price"
+type="number" min="0" step="0.01"
+placeholder="Price">
+
+<input name="category"
+placeholder="Category">
+
+<textarea name="description"
+placeholder="Product description"></textarea>
+
+<input name="image_url"
+type="url"
+placeholder="Direct product image URL">
+
+<button type="submit">Add Product</button>
+
+</form>
+
+</div>
+
+<h2>Products in Database</h2>
+
+{% for p in products %}
+
+<div class="panel">
+
+<h3>{{ p.name }}</h3>
+
+<form action="/admin/edit/{{ p.id }}" method="POST">
+
+<input name="name"
+value="{{ p.name }}" required>
+
+<input name="price"
+type="number" min="0" step="0.01"
+value="{{ p.price or 0 }}">
+
+<input name="category"
+value="{{ p.category or '' }}">
+
+<textarea name="description"
+placeholder="Product description">{{ p.description or '' }}</textarea>
+
+<input name="image_url"
+type="url"
+value="{{ p.image_url or '' }}"
+placeholder="Direct product image URL">
+
+<button type="submit">Save Changes</button>
+
+</form>
+
+<form action="/admin/delete/{{ p.id }}"
+method="POST"
+onsubmit="return confirm('Delete this product?')">
+
+<button class="delete" type="submit">
+Delete Product
+</button>
+
+</form>
+
+</div>
+
+{% else %}
+
+<div class="panel">
+<p>No additional products in the database yet.</p>
+</div>
+
+{% endfor %}
+
+</div>
+
+</body>
+</html>
+
+"""
+
+
+# ==================================================
+# 9. HOMEPAGE ROUTE
+# ==================================================
 
 @app.route("/")
 def home():
+
     try:
-        products = get_products()
+        products = get_website_products()
+
     except Exception:
         app.logger.exception("HOMEPAGE DATABASE ERROR")
-        products = []
 
-    return render_template_string(HOME_HTML, products=products)
+        # Original products remain visible if database is unavailable.
+        products = [
+            dict(p) for p in ORIGINAL_PRODUCTS
+        ]
 
+    return render_template_string(
+        HTML,
+        products=products
+    )
+
+
+# ==================================================
+# 10. ENQUIRY ROUTES
+# ==================================================
 
 @app.route("/enquiry")
 def enquiry():
+
     return render_template_string(
-        ENQUIRY_HTML,
+        FORM,
         product=request.args.get("product", "")
     )
 
 
 @app.route("/send", methods=["POST"])
 def send():
+
     name = request.form.get("name", "").strip()
     phone = request.form.get("phone", "").strip()
-    product = request.form.get("product", "").strip()
-    message = request.form.get("message", "").strip()
 
     if not name or not phone:
         return "Please enter your name and phone number.", 400
 
     app.logger.info(
         "Enquiry received for product: %s",
-        product
+        request.form.get("product", "")
     )
 
     return """
-    <h2>Thank you!</h2>
-    <p>Your enquiry form was submitted.</p>
-    <a href="/">Return to website</a>
+    <h2>Thank you! Your enquiry was submitted.</h2>
+    <p><a href="/">Return to website</a></p>
+    <p>For a direct reply, use either WhatsApp number
+    on the Contact section.</p>
     """
 
 
-# ---------------- ADMIN LOGIN ----------------
+# ==================================================
+# 11. ADMIN LOGIN
+# ==================================================
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
+
     error = ""
 
     if request.method == "POST":
+
         if not ADMIN_PASSWORD:
             error = "Admin password is not configured."
+
         elif hmac.compare_digest(
             request.form.get("password", ""),
             ADMIN_PASSWORD
         ):
+
             session.clear()
             session["admin"] = True
+
             return redirect(url_for("admin"))
+
         else:
             error = "Incorrect password."
 
-    return render_template_string(LOGIN_HTML, error=error)
+    return render_template_string(
+        LOGIN_HTML,
+        error=error
+    )
 
 
 @app.route("/admin/logout")
 def admin_logout():
+
     session.clear()
+
     return redirect(url_for("admin_login"))
 
 
-# ---------------- ADMIN DASHBOARD ----------------
+# ==================================================
+# 12. ADMIN DASHBOARD
+# ==================================================
 
-@app.route("/admin", methods=["GET"])
+@app.route("/admin")
 @admin_required
 def admin():
+
     try:
-        products = get_products()
+
+        products = get_database_products()
+
         return render_template_string(
             ADMIN_HTML,
             products=products
         )
 
     except Exception:
+
         app.logger.exception("ADMIN DATABASE ERROR")
-        return "Database error. Check Render Runtime Logs.", 500
+
+        return (
+            "Database error. Check Render Runtime Logs.",
+            500
+        )
 
 
-# ---------------- ADD PRODUCT ----------------
+# ==================================================
+# 13. ADD PRODUCT
+# ==================================================
 
 @app.route("/admin/add", methods=["POST"])
 @admin_required
 def admin_add():
+
     try:
+
         name = request.form.get("name", "").strip()
+
         price = float(request.form.get("price") or 0)
 
         if not name:
@@ -492,17 +963,27 @@ def admin_add():
         return redirect(url_for("admin"))
 
     except Exception:
+
         app.logger.exception("ADD PRODUCT ERROR")
-        return "Could not add product. Check Render Runtime Logs.", 500
+
+        return (
+            "Could not add product. Check Render Runtime Logs.",
+            500
+        )
 
 
-# ---------------- EDIT PRODUCT ----------------
+# ==================================================
+# 14. EDIT PRODUCT
+# ==================================================
 
 @app.route("/admin/edit/<int:product_id>", methods=["POST"])
 @admin_required
 def admin_edit(product_id):
+
     try:
+
         name = request.form.get("name", "").strip()
+
         price = float(request.form.get("price") or 0)
 
         if not name:
@@ -526,16 +1007,25 @@ def admin_edit(product_id):
         return redirect(url_for("admin"))
 
     except Exception:
+
         app.logger.exception("EDIT PRODUCT ERROR")
-        return "Could not update product. Check Render Runtime Logs.", 500
+
+        return (
+            "Could not update product. Check Render Runtime Logs.",
+            500
+        )
 
 
-# ---------------- DELETE PRODUCT ----------------
+# ==================================================
+# 15. DELETE PRODUCT
+# ==================================================
 
 @app.route("/admin/delete/<int:product_id>", methods=["POST"])
 @admin_required
 def admin_delete(product_id):
+
     try:
+
         get_db().table("products").delete().eq(
             "id", product_id
         ).execute()
@@ -543,13 +1033,21 @@ def admin_delete(product_id):
         return redirect(url_for("admin"))
 
     except Exception:
+
         app.logger.exception("DELETE PRODUCT ERROR")
-        return "Could not delete product. Check Render Runtime Logs.", 500
+
+        return (
+            "Could not delete product. Check Render Runtime Logs.",
+            500
+        )
 
 
-# ---------------- START APP ----------------
+# ==================================================
+# 16. START APPLICATION
+# ==================================================
 
 if __name__ == "__main__":
+
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 5000)),
