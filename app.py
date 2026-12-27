@@ -28,8 +28,12 @@ app.config.update(
 logging.basicConfig(level=logging.INFO)
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
+
+# Correct an accidentally added REST API suffix.
+if SUPABASE_URL.endswith("/rest/v1"):
+    SUPABASE_URL = SUPABASE_URL[:-8]
 
 supabase = None
 
@@ -87,7 +91,7 @@ def get_db():
 
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError(
-            "SUPABASE_URL or SUPABASE_KEY is missing."
+            "SUPABASE_URL or SUPABASE_KEY is missing in Render."
         )
 
     if supabase is None:
@@ -203,21 +207,17 @@ def admin_required(function):
 HTML = """
 <!doctype html>
 <html lang="en">
-
 <head>
 
 <meta name="google-site-verification"
 content="is3pG6yRMpg6earNRQIgma-nm3wiiut7ZFlGVCoxyr4" />
 
 <meta charset="utf-8">
-
-<meta name="viewport"
-content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 
 <title>SAMRIDDHI ENTERPRISES | Wholesale Supplier</title>
 
 <style>
-
 *{box-sizing:border-box}
 
 body{
@@ -309,9 +309,7 @@ h2{color:#07377f}
     box-shadow:0 2px 10px #0001
 }
 
-.product .emoji{
-    font-size:38px
-}
+.product .emoji{font-size:38px}
 
 .product img{
     width:100%;
@@ -319,9 +317,7 @@ h2{color:#07377f}
     object-fit:contain
 }
 
-.product h3{
-    margin:10px 0 6px
-}
+.product h3{margin:10px 0 6px}
 
 .product p{
     font-size:13px;
@@ -352,7 +348,6 @@ footer{
     nav{width:100%;text-align:center}
     nav a{display:inline-block;margin:7px 5px}
 }
-
 </style>
 
 </head>
@@ -370,7 +365,6 @@ Wholesale Supplier • Laxmanpur Block, Pratapgarh, Uttar Pradesh
         SAMRIDDHI
         <span>ENTERPRISES</span>
     </div>
-
     <div class="tag">Grow Together...</div>
 </div>
 
@@ -381,58 +375,41 @@ Wholesale Supplier • Laxmanpur Block, Pratapgarh, Uttar Pradesh
     <a href="#contact">Contact</a>
 </nav>
 
-<a class="whatsapp" href="#contact">
-    WhatsApp Enquiry
-</a>
+<a class="whatsapp" href="#contact">WhatsApp Enquiry</a>
 
 </header>
 
 <div class="hero" id="home">
-
-<img
-src="/static/mas_products.jpg"
-alt="MAS products: glass cleaner, detergent, hand wash and herbal care"
->
-
+<img src="/static/mas_products.jpg"
+alt="MAS products">
 </div>
 
 <section>
-
 <div class="features">
-
     <div class="feature">✓ Genuine Products</div>
     <div class="feature">★ Wholesale Pricing</div>
     <div class="feature">➜ Reliable Service</div>
     <div class="feature">🤝 Business Partnership</div>
-
 </div>
-
 </section>
 
 <section id="products">
 
 <h2>Our MAS Products</h2>
-
 <p>Product range shown from our collection</p>
 
 <div class="products">
 
 {% for p in products %}
-
 <div class="product">
 
     {% if p.image_url %}
-
         <img src="{{ p.image_url }}" alt="{{ p.name }}">
-
     {% else %}
-
         <div class="emoji">{{ p.emoji }}</div>
-
     {% endif %}
 
     <h3>{{ p.name }}</h3>
-
     <p>{{ p.category or "" }}</p>
 
     <a class="btn"
@@ -441,11 +418,9 @@ alt="MAS products: glass cleaner, detergent, hand wash and herbal care"
     </a>
 
 </div>
-
 {% endfor %}
 
 </div>
-
 </section>
 
 <section class="about" id="about">
@@ -474,22 +449,16 @@ Contact either number for product availability and bulk orders.
 
 <a class="whatsapp"
 href="https://wa.me/918127749197?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
-
 WhatsApp 8127749197
-
 </a>
 
 <a class="whatsapp"
 href="https://wa.me/919198866377?text=Hello%20Samriddhi%20Enterprises%2C%20I%20want%20a%20wholesale%20enquiry.">
-
 WhatsApp 9198866377
-
 </a>
 
 <p>
-<a class="btn" href="/enquiry">
-Fill Enquiry Form
-</a>
+<a class="btn" href="/enquiry">Fill Enquiry Form</a>
 </p>
 
 </section>
@@ -516,23 +485,17 @@ Admin Login
 
 
 # ==================================================
-# 6. ORIGINAL ENQUIRY FORM
+# 6. ENQUIRY FORM
 # ==================================================
 
 FORM = """
-
 <!doctype html>
 <html>
-
 <head>
-
-<meta name="viewport"
-content="width=device-width,initial-scale=1">
-
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wholesale Enquiry</title>
 
 <style>
-
 body{
     font-family:Arial;
     background:#eef4fc;
@@ -565,9 +528,7 @@ button{
     border-radius:6px;
     font-weight:bold
 }
-
 </style>
-
 </head>
 
 <body>
@@ -576,33 +537,28 @@ button{
 
 <h2>Wholesale Enquiry</h2>
 
-<input name="name" placeholder="Your name" required>
+<input name="name" placeholder="Your name" required maxlength="150">
 
 <input name="shop" placeholder="Shop / business name">
 
-<input name="phone"
-type="tel"
-placeholder="Mobile number"
-required>
+<input name="phone" type="tel"
+placeholder="Mobile number" required maxlength="30">
 
-<input name="product"
-value="{{ product }}"
+<input name="product" value="{{ product }}"
 placeholder="Product interested in">
 
 <input name="quantity" placeholder="Required quantity">
 
-<textarea name="message"
-rows="4" placeholder="Message"></textarea>
+<textarea name="message" rows="4"
+placeholder="Message"></textarea>
 
 <button type="submit">Submit Enquiry</button>
 
 <p><a href="/">Back to website</a></p>
 
 </form>
-
 </body>
 </html>
-
 """
 
 
@@ -611,17 +567,11 @@ rows="4" placeholder="Message"></textarea>
 # ==================================================
 
 LOGIN_HTML = """
-
 <!doctype html>
 <html>
-
 <head>
-
-<meta name="viewport"
-content="width=device-width,initial-scale=1">
-
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Login</title>
-
 </head>
 
 <body style="font-family:Arial;background:#eef4fc;padding:25px">
@@ -636,19 +586,15 @@ content="width=device-width,initial-scale=1">
 
 <form method="POST">
 
-<input
-type="password"
+<input type="password"
 name="password"
 placeholder="Admin Password"
 required
 style="width:95%;padding:12px;margin:12px 0">
 
-<button
-type="submit"
+<button type="submit"
 style="width:100%;padding:12px;background:#07377f;color:white;border:0">
-
 Login
-
 </button>
 
 </form>
@@ -656,10 +602,8 @@ Login
 <p><a href="/">Back to Website</a></p>
 
 </div>
-
 </body>
 </html>
-
 """
 
 
@@ -668,19 +612,14 @@ Login
 # ==================================================
 
 ADMIN_HTML = """
-
 <!doctype html>
 <html>
-
 <head>
 
-<meta name="viewport"
-content="width=device-width,initial-scale=1">
-
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Samriddhi Admin Dashboard</title>
 
 <style>
-
 body{
     font-family:Arial;
     background:#f3f7fc;
@@ -721,9 +660,7 @@ button{
     cursor:pointer
 }
 
-.delete{
-    background:#c62828
-}
+.delete{background:#c62828}
 
 .contact{
     display:inline-block;
@@ -734,9 +671,7 @@ button{
     text-decoration:none;
     margin-top:8px
 }
-
 </style>
-
 </head>
 
 <body>
@@ -751,40 +686,29 @@ button{
 <a href="/admin/logout">Logout</a>
 </p>
 
-
-<!-- ADD PRODUCT -->
-
 <div class="panel">
 
 <h2>Add New Product</h2>
 
 <form action="/admin/add" method="POST">
 
-<input name="name"
-placeholder="Product name" required>
+<input name="name" placeholder="Product name" required>
 
-<input name="price"
-type="number" min="0" step="0.01"
-placeholder="Price">
+<input name="price" type="number"
+min="0" step="0.01" placeholder="Price">
 
-<input name="category"
-placeholder="Category">
+<input name="category" placeholder="Category">
 
 <textarea name="description"
 placeholder="Product description"></textarea>
 
-<input name="image_url"
-type="url"
+<input name="image_url" type="url"
 placeholder="Direct product image URL">
 
 <button type="submit">Add Product</button>
 
 </form>
-
 </div>
-
-
-<!-- PRODUCTS -->
 
 <h2>Products in Database</h2>
 
@@ -796,21 +720,17 @@ placeholder="Direct product image URL">
 
 <form action="/admin/edit/{{ p.id }}" method="POST">
 
-<input name="name"
-value="{{ p.name }}" required>
+<input name="name" value="{{ p.name }}" required>
 
-<input name="price"
-type="number" min="0" step="0.01"
-value="{{ p.price or 0 }}">
+<input name="price" type="number"
+min="0" step="0.01" value="{{ p.price or 0 }}">
 
-<input name="category"
-value="{{ p.category or '' }}">
+<input name="category" value="{{ p.category or '' }}">
 
 <textarea name="description"
 placeholder="Product description">{{ p.description or '' }}</textarea>
 
-<input name="image_url"
-type="url"
+<input name="image_url" type="url"
 value="{{ p.image_url or '' }}"
 placeholder="Direct product image URL">
 
@@ -818,13 +738,10 @@ placeholder="Direct product image URL">
 
 </form>
 
-<form action="/admin/delete/{{ p.id }}"
-method="POST"
+<form action="/admin/delete/{{ p.id }}" method="POST"
 onsubmit="return confirm('Delete this product?')">
 
-<button class="delete" type="submit">
-Delete Product
-</button>
+<button class="delete" type="submit">Delete Product</button>
 
 </form>
 
@@ -838,9 +755,6 @@ Delete Product
 
 {% endfor %}
 
-
-<!-- CUSTOMER INQUIRIES -->
-
 <h2>Customer Inquiries</h2>
 
 {% for q in inquiries %}
@@ -850,39 +764,27 @@ Delete Product
 <h3>{{ q.name }}</h3>
 
 <p><b>Received:</b> {{ q.created_at }}</p>
-
 <p><b>Shop:</b> {{ q.shop or 'Not provided' }}</p>
-
 <p><b>Phone:</b> {{ q.phone }}</p>
-
 <p><b>Product:</b> {{ q.product or 'Not specified' }}</p>
-
 <p><b>Quantity:</b> {{ q.quantity or 'Not specified' }}</p>
-
 <p><b>Message:</b> {{ q.message or 'No message' }}</p>
-
-<p>
-<b>Status:</b> {{ q.inquiry_status or 'New' }}
-</p>
+<p><b>Status:</b> {{ q.inquiry_status or 'New' }}</p>
 
 {% if q.whatsapp_phone %}
-
 <a class="contact"
 href="https://wa.me/{{ q.whatsapp_phone }}"
 target="_blank"
 rel="noopener">
 Contact on WhatsApp
 </a>
-
 {% endif %}
 
-<form action="/admin/inquiry-status/{{ q.id }}"
-method="POST">
+<form action="/admin/inquiry-status/{{ q.id }}" method="POST">
 
 <label>Update inquiry status</label>
 
 <select name="status">
-
 <option value="New"
 {% if q.inquiry_status == 'New' %}selected{% endif %}>
 New
@@ -897,7 +799,6 @@ Contacted
 {% if q.inquiry_status == 'Completed' %}selected{% endif %}>
 Completed
 </option>
-
 </select>
 
 <button type="submit">Update Status</button>
@@ -908,9 +809,7 @@ Completed
 method="POST"
 onsubmit="return confirm('Delete this inquiry?')">
 
-<button class="delete" type="submit">
-Delete Inquiry
-</button>
+<button class="delete" type="submit">Delete Inquiry</button>
 
 </form>
 
@@ -925,15 +824,13 @@ Delete Inquiry
 {% endfor %}
 
 </div>
-
 </body>
 </html>
-
 """
 
 
 # ==================================================
-# 9. HOMEPAGE ROUTE
+# 9. HOMEPAGE
 # ==================================================
 
 @app.route("/")
@@ -944,10 +841,7 @@ def home():
 
     except Exception:
         app.logger.exception("HOMEPAGE DATABASE ERROR")
-
-        products = [
-            dict(p) for p in ORIGINAL_PRODUCTS
-        ]
+        products = [dict(p) for p in ORIGINAL_PRODUCTS]
 
     return render_template_string(
         HTML,
@@ -980,10 +874,7 @@ def send():
         message = request.form.get("message", "").strip()
 
         if not name or not phone:
-            return (
-                "Please enter your name and phone number.",
-                400
-            )
+            return "Please enter your name and phone number.", 400
 
         if len(name) > 150 or len(phone) > 30:
             return "Please check your name and phone number.", 400
@@ -1000,9 +891,7 @@ def send():
 
         get_db().table("inquiries").insert(data).execute()
 
-        app.logger.info(
-            "New customer inquiry saved successfully."
-        )
+        app.logger.info("Customer inquiry saved successfully.")
 
         return """
         <!doctype html>
@@ -1022,11 +911,7 @@ def send():
 
     except Exception:
         app.logger.exception("INQUIRY SAVE ERROR")
-
-        return (
-            "Could not submit your enquiry. Please try again later.",
-            500
-        )
+        return "Could not submit your enquiry. Please try again later.", 500
 
 
 # ==================================================
@@ -1066,7 +951,6 @@ def admin_login():
 def admin_logout():
 
     session.clear()
-
     return redirect(url_for("admin_login"))
 
 
@@ -1088,11 +972,12 @@ def admin():
             inquiries=inquiries
         )
 
-    except Exception:
+    except Exception as error:
         app.logger.exception("ADMIN DATABASE ERROR")
 
         return (
-            "Database error. Check Render Runtime Logs.",
+            "Admin database error: "
+            + str(error),
             500
         )
 
@@ -1107,171 +992,9 @@ def admin_add():
 
     try:
         name = request.form.get("name", "").strip()
-
-        price = float(request.form.get("price") or 0)
-
-        if not name:
-            return "Product name is required.", 400
-
-        if price < 0:
-            return "Price cannot be negative.", 400
-
-        data = {
-            "name": name,
-            "price": price,
-            "category": request.form.get("category", "").strip(),
-            "description": request.form.get("description", "").strip(),
-            "image_url": request.form.get("image_url", "").strip()
-        }
-
-        get_db().table("products").insert(data).execute()
-
-        return redirect(url_for("admin"))
-
-    except Exception:
-        app.logger.exception("ADD PRODUCT ERROR")
-
-        return (
-            "Could not add product. Check Render Runtime Logs.",
-            500
-        )
-
-
-# ==================================================
-# 14. EDIT PRODUCT
-# ==================================================
-
-@app.route("/admin/edit/<int:product_id>", methods=["POST"])
-@admin_required
-def admin_edit(product_id):
-
-    try:
-        name = request.form.get("name", "").strip()
-
-        price = float(request.form.get("price") or 0)
+        category = request.form.get("category", "").strip()
+        description = request.form.get("description", "").strip()
+        image_url = request.form.get("image_url", "").strip()
 
         if not name:
-            return "Product name is required.", 400
-
-        if price < 0:
-            return "Price cannot be negative.", 400
-
-        data = {
-            "name": name,
-            "price": price,
-            "category": request.form.get("category", "").strip(),
-            "description": request.form.get("description", "").strip(),
-            "image_url": request.form.get("image_url", "").strip()
-        }
-
-        get_db().table("products").update(data).eq(
-            "id", product_id
-        ).execute()
-
-        return redirect(url_for("admin"))
-
-    except Exception:
-        app.logger.exception("EDIT PRODUCT ERROR")
-
-        return (
-            "Could not update product. Check Render Runtime Logs.",
-            500
-        )
-
-
-# ==================================================
-# 15. DELETE PRODUCT
-# ==================================================
-
-@app.route("/admin/delete/<int:product_id>", methods=["POST"])
-@admin_required
-def admin_delete(product_id):
-
-    try:
-        get_db().table("products").delete().eq(
-            "id", product_id
-        ).execute()
-
-        return redirect(url_for("admin"))
-
-    except Exception:
-        app.logger.exception("DELETE PRODUCT ERROR")
-
-        return (
-            "Could not delete product. Check Render Runtime Logs.",
-            500
-        )
-
-
-# ==================================================
-# 16. UPDATE INQUIRY STATUS
-# ==================================================
-
-@app.route(
-    "/admin/inquiry-status/<int:inquiry_id>",
-    methods=["POST"]
-)
-@admin_required
-def inquiry_status(inquiry_id):
-
-    try:
-        status = request.form.get("status", "New")
-
-        if status not in ["New", "Contacted", "Completed"]:
-            return "Invalid inquiry status.", 400
-
-        get_db().table("inquiries").update({
-            "inquiry_status": status
-        }).eq(
-            "id", inquiry_id
-        ).execute()
-
-        return redirect(url_for("admin"))
-
-    except Exception:
-        app.logger.exception("INQUIRY STATUS ERROR")
-
-        return (
-            "Could not update inquiry. Check Render Runtime Logs.",
-            500
-        )
-
-
-# ==================================================
-# 17. DELETE INQUIRY
-# ==================================================
-
-@app.route(
-    "/admin/inquiry-delete/<int:inquiry_id>",
-    methods=["POST"]
-)
-@admin_required
-def inquiry_delete(inquiry_id):
-
-    try:
-        get_db().table("inquiries").delete().eq(
-            "id", inquiry_id
-        ).execute()
-
-        return redirect(url_for("admin"))
-
-    except Exception:
-        app.logger.exception("INQUIRY DELETE ERROR")
-
-        return (
-            "Could not delete inquiry. Check Render Runtime Logs.",
-            500
-        )
-
-
-# ==================================================
-# 18. START APPLICATION
-# ==================================================
-
-if __name__ == "__main__":
-
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", 5000)),
-        debug=False
-    )
+            return "Product name is requir
